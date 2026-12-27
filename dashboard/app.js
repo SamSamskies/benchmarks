@@ -8,6 +8,7 @@
 
   const state = {
     data: null,
+    suiteVersion: null,
     scope: "overall", // "overall" or task.id
     highlightedModel: null,
     hiddenModels: new Set(),
@@ -132,8 +133,34 @@
     return model.entry_id || model.model;
   }
 
+  function getSuitesMap() {
+    if (state.data?.suites && typeof state.data.suites === "object") {
+      return state.data.suites;
+    }
+    if (state.data?.suite_version) {
+      return { [state.data.suite_version]: state.data };
+    }
+    return {};
+  }
+
+  function getActiveSuite() {
+    const map = getSuitesMap();
+    if (state.suiteVersion && map[state.suiteVersion]) {
+      return map[state.suiteVersion];
+    }
+    const def = state.data?.default_suite || state.data?.suite_version;
+    if (def && map[def]) return map[def];
+    const keys = Object.keys(map);
+    return keys.length ? map[keys[0]] : { suite_version: "3.0.0", tasks: [], models: [] };
+  }
+
+  function hiddenStorageKey() {
+    const ver = getActiveSuite().suite_version || "2.0.0";
+    return ver === "2.0.0" ? HIDDEN_MODELS_STORAGE_KEY : `${HIDDEN_MODELS_STORAGE_KEY}-${ver}`;
+  }
+
   function getAllModels() {
-    return state.data?.models || [];
+    return getActiveSuite().models || [];
   }
 
   function getVisibleModels() {
@@ -142,7 +169,7 @@
 
   function loadHiddenModels() {
     try {
-      const raw = localStorage.getItem(HIDDEN_MODELS_STORAGE_KEY);
+      const raw = localStorage.getItem(hiddenStorageKey());
       if (!raw) {
         state.hiddenModels = new Set();
         return;
@@ -160,11 +187,12 @@
   }
 
   function saveHiddenModels() {
+    const storageKey = hiddenStorageKey();
     try {
       if (state.hiddenModels.size === 0) {
-        localStorage.removeItem(HIDDEN_MODELS_STORAGE_KEY);
+        localStorage.removeItem(storageKey);
       } else {
-        localStorage.setItem(HIDDEN_MODELS_STORAGE_KEY, JSON.stringify([...state.hiddenModels]));
+        localStorage.setItem(storageKey, JSON.stringify([...state.hiddenModels]));
       }
     } catch {
       // Ignore storage quota / privacy mode errors
@@ -708,7 +736,7 @@
       intelSubtitle.textContent = "Real-World Engineering Index (0–100) · Higher is better";
       timeSubtitle.textContent = "Mean inference time (seconds) per task · Lower is better";
     } else {
-      const task = state.data.tasks.find((t) => t.id === state.scope);
+      const task = (getActiveSuite().tasks || []).find((t) => t.id === state.scope);
       intelSubtitle.textContent = `${task ? task.title : state.scope} (0–100) · Higher is better`;
       timeSubtitle.textContent = `Inference time (seconds) for ${task ? task.short_label : state.scope} · Lower is better`;
     }
@@ -849,11 +877,46 @@
     }
   }
 
+  function renderSuitePills() {
+    const bar = document.getElementById("suite-bar");
+    const wrap = document.getElementById("suite-pills");
+    if (!wrap || !bar) return;
+    wrap.innerHTML = "";
+    const suites = Object.values(getSuitesMap());
+    if (suites.length <= 1) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+
+    for (const suite of suites) {
+      const ver = suite.suite_version;
+      const isActive = getActiveSuite().suite_version === ver;
+      const count = (suite.models || []).length;
+      const btn = el("button", {
+        type: "button",
+        class: `scope-pill${isActive ? " active" : ""}`,
+        "aria-pressed": isActive ? "true" : "false",
+      });
+      btn.appendChild(el("span", null, suite.label || `v${ver}`));
+      btn.appendChild(el("span", { class: "suite-pill-count" }, String(count)));
+      btn.addEventListener("click", () => {
+        if (state.suiteVersion === ver) return;
+        state.suiteVersion = ver;
+        state.scope = "overall";
+        state.highlightedModel = null;
+        renderSuiteView();
+      });
+      wrap.appendChild(btn);
+    }
+  }
+
   function renderScopePills() {
     const wrap = document.getElementById("scope-pills");
     wrap.innerHTML = "";
-    const scopes = [{ id: "overall", label: "Overall (All 6 Tasks)" }].concat(
-      (state.data.tasks || []).map((t) => ({ id: t.id, label: t.short_label }))
+    const suiteTasks = getActiveSuite().tasks || [];
+    const scopes = [{ id: "overall", label: `Overall (All ${suiteTasks.length} Tasks)` }].concat(
+      suiteTasks.map((t) => ({ id: t.id, label: t.short_label }))
     );
 
     for (const sc of scopes) {
@@ -878,7 +941,7 @@
   function renderTaskOverview() {
     const list = document.getElementById("task-overview-list");
     list.innerHTML = "";
-    for (const task of state.data.tasks || []) {
+    for (const task of getActiveSuite().tasks || []) {
       const li = el("li", { class: "task-overview-item" });
       const left = el("div");
       left.appendChild(el("div", { class: "task-overview-name" }, task.title));
@@ -910,7 +973,8 @@
     headRow.innerHTML = "";
     tbody.innerHTML = "";
 
-    const tasks = state.data.tasks || [];
+    const suite = getActiveSuite();
+    const tasks = suite.tasks || [];
     const columns = [
       { key: "model", label: "Model", type: "text" },
       { key: "intelligence", label: "Intelligence", type: "number", defaultSort: "descending" },
@@ -937,7 +1001,7 @@
       headRow.appendChild(th);
     }
 
-    for (const model of state.data.models || []) {
+    for (const model of getAllModels()) {
       const key = entryKey(model);
       const tr = el("tr", { "data-model": key });
 
@@ -1006,7 +1070,17 @@
           class: "task-score-btn",
           "aria-label": `Inspect ${model.display_name || model.model} on ${taskDef.title}: score ${score} in ${sec}s`,
         });
-        btn.appendChild(el("span", { class: `score-pill ${scoreClass(score)}` }, `${score.toFixed(0)}`));
+        const pillRow = el("span", { class: "score-pill-row" });
+        pillRow.appendChild(el("span", { class: `score-pill ${scoreClass(score)}` }, `${score.toFixed(0)}`));
+        const reason = entry?.done_reason;
+        if (reason === "timeout") {
+          pillRow.appendChild(el("span", { class: "done-badge to", title: "Wall-clock timeout" }, "TO"));
+        } else if (reason === "length") {
+          pillRow.appendChild(el("span", { class: "done-badge len", title: "Hit max output tokens" }, "LEN"));
+        } else if (reason === "unsupported_tools") {
+          pillRow.appendChild(el("span", { class: "done-badge notools", title: "Model does not support native tools" }, "NO-TOOLS"));
+        }
+        btn.appendChild(pillRow);
         btn.appendChild(el("span", { class: "score-time" }, formatSeconds(sec)));
         btn.addEventListener("click", () => openTaskModal(model, taskDef, entry));
         td.appendChild(btn);
@@ -1185,6 +1259,36 @@
     document.getElementById("modal-output").textContent =
       entry?.content || entry?.grade?.extracted || "(empty output)";
 
+    const toolsWrap = document.getElementById("modal-tools-wrap");
+    const toolsSummary = document.getElementById("modal-tools-summary");
+    const toolsList = document.getElementById("modal-tools");
+    if (toolsWrap && toolsList) {
+      const trace = Array.isArray(entry?.tool_trace) ? entry.tool_trace : [];
+      if (trace.length > 0) {
+        toolsWrap.hidden = false;
+        toolsWrap.open = false;
+        if (toolsSummary) {
+          toolsSummary.textContent = `Tool Call Trace (${trace.length} call${trace.length === 1 ? "" : "s"}, ${entry?.turns ?? "?"} turn${entry?.turns === 1 ? "" : "s"})`;
+        }
+        toolsList.innerHTML = "";
+        trace.forEach((step, idx) => {
+          const li = el("li", { class: `tool-trace-item ${step.ok === false ? "fail" : "ok"}` });
+          const head = el("div", { class: "tool-trace-head" });
+          head.appendChild(el("span", { class: "tool-trace-step" }, `#${idx + 1} ${step.tool || "tool"}`));
+          head.appendChild(el("span", { class: "tool-trace-status" }, step.ok === false ? "error" : "ok"));
+          li.appendChild(head);
+          li.appendChild(el("pre", { class: "tool-trace-args" }, JSON.stringify(step.args ?? {})));
+          if (step.result_preview) {
+            li.appendChild(el("pre", { class: "tool-trace-res" }, String(step.result_preview)));
+          }
+          toolsList.appendChild(li);
+        });
+      } else {
+        toolsWrap.hidden = true;
+        toolsList.innerHTML = "";
+      }
+    }
+
     const thinkingWrap = document.getElementById("modal-thinking-wrap");
     const thinkingEl = document.getElementById("modal-thinking");
     if (entry?.thinking) {
@@ -1202,18 +1306,36 @@
 
   function renderMeta() {
     const data = state.data;
+    const suite = getActiveSuite();
+    const models = suite.models || [];
+    const tasks = suite.tasks || [];
+    const totalChecks = tasks.length * 10;
+
+    const headerSub = document.getElementById("header-subtitle");
+    if (headerSub) {
+      headerSub.textContent = suite.subtitle || `Deterministic ${tasks.length}-task suite · Intelligence Index vs. Inference Time per Task`;
+    }
+    const intelMeta = document.getElementById("intel-meta-text");
+    if (intelMeta) {
+      intelMeta.textContent = `${totalChecks} deterministic checks · Local Ollama · model default sampling`;
+    }
+    const suiteTasksHeading = document.getElementById("suite-tasks-heading");
+    if (suiteTasksHeading) {
+      suiteTasksHeading.textContent = `Suite Tasks (${totalChecks} Checks)`;
+    }
+
     const pills = document.getElementById("meta-pills");
     pills.innerHTML = "";
 
-    const firstModel = data.models?.[0];
+    const firstModel = models[0];
     const hw = firstModel?.hardware || {};
-    const uniqueModels = new Set((data.models || []).map((m) => m.model)).size;
+    const uniqueModels = new Set(models.map((m) => m.model)).size;
     const countLabel =
-      uniqueModels === data.models.length
-        ? `${data.models.length} model${data.models.length === 1 ? "" : "s"}`
-        : `${uniqueModels} models · ${data.models.length} configs`;
+      uniqueModels === models.length
+        ? `${models.length} model${models.length === 1 ? "" : "s"}`
+        : `${uniqueModels} models · ${models.length} configs`;
     const items = [
-      `Suite v${data.suite_version}`,
+      `Suite v${suite.suite_version}`,
       countLabel,
     ];
     if (firstModel?.ollama_version) items.push(`Ollama ${firstModel.ollama_version}`);
@@ -1229,8 +1351,60 @@
     footerInfo.textContent = `Updated ${data.generated_at_utc} · seed=42 · temp=${tempLabel}`;
   }
 
+  function renderSuiteView() {
+    const suite = getActiveSuite();
+    const hasModels = (suite.models || []).length > 0;
+    const emptyState = document.getElementById("empty-state");
+    const emptyTitle = document.getElementById("empty-state-title");
+    const emptyDesc = document.getElementById("empty-state-desc");
+    const emptyCmd = document.getElementById("empty-state-cmd");
+
+    renderSuitePills();
+    renderMeta();
+    renderScopePills();
+
+    if (!hasModels) {
+      emptyState.hidden = false;
+      if (emptyTitle) emptyTitle.textContent = `No evaluation runs found for Suite v${suite.suite_version} yet`;
+      if (emptyDesc) emptyDesc.textContent = `Run Suite v${suite.suite_version} on an installed Ollama model to populate these charts:`;
+      if (emptyCmd) {
+        const flag = suite.short_name === "v2" ? " --suite v2" : "";
+        emptyCmd.textContent = `python3 evals/runner.py inkling-2-mini:26b-a5b-nvfp4 --think minimal${flag}`;
+      }
+      for (const id of [
+        "intelligence-chart",
+        "time-chart",
+        "frontier-chart",
+        "table-body",
+        "model-filter-grid",
+      ]) {
+        const node = document.getElementById(id);
+        if (node) node.innerHTML = "";
+      }
+      renderTaskOverview();
+      document.getElementById("model-filter-panel").hidden = true;
+      document.getElementById("hero-charts").hidden = true;
+      document.getElementById("secondary-grid").hidden = true;
+      document.getElementById("matrix-section").hidden = true;
+      return;
+    }
+
+    emptyState.hidden = true;
+    document.getElementById("model-filter-panel").hidden = false;
+    document.getElementById("hero-charts").hidden = false;
+    document.getElementById("secondary-grid").hidden = false;
+    document.getElementById("matrix-section").hidden = false;
+
+    loadHiddenModels();
+    renderModelFilterUI();
+    renderCharts();
+    renderTaskOverview();
+    buildTable();
+    applyTableFilter();
+  }
+
   async function loadData() {
-    if (window.BENCHMARK_DATA && Array.isArray(window.BENCHMARK_DATA.models)) {
+    if (window.BENCHMARK_DATA && (window.BENCHMARK_DATA.suites || Array.isArray(window.BENCHMARK_DATA.models))) {
       return window.BENCHMARK_DATA;
     }
     const resp = await fetch("data.json", { cache: "no-store" });
@@ -1252,24 +1426,16 @@
       return;
     }
 
-    if (!state.data?.models?.length) {
-      document.getElementById("empty-state").hidden = false;
-      document.getElementById("model-filter-panel").hidden = true;
-      document.getElementById("hero-charts").hidden = true;
-      document.getElementById("secondary-grid").hidden = true;
-      document.getElementById("matrix-section").hidden = true;
+    const suites = getSuitesMap();
+    const anyModels = Object.values(suites).some((s) => (s.models || []).length > 0);
+    if (!anyModels) {
+      renderSuiteView();
       return;
     }
 
-    loadHiddenModels();
-    renderMeta();
-    renderScopePills();
+    state.suiteVersion = state.data.default_suite || state.data.suite_version || Object.keys(suites)[0];
     setupModelFilter();
-    renderModelFilterUI();
-    renderCharts();
-    renderTaskOverview();
-    buildTable();
-    applyTableFilter();
+    renderSuiteView();
   }
 
   document.addEventListener("DOMContentLoaded", init);

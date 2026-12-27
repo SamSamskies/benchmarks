@@ -1,4 +1,4 @@
-"""Compile eval_results/*.json into dashboard/data.json and dashboard/data.js."""
+"""Compile eval_results/ into multi-suite dashboard/data.json and dashboard/data.js."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from evals.tasks import SUITE_VERSION, TASKS
+from evals.suites import SUITES, SuiteSpec
 
 RESULTS_DIR = ROOT_DIR / "eval_results"
 DASHBOARD_DIR = ROOT_DIR / "dashboard"
@@ -87,7 +87,7 @@ def _infer_think_level(raw: dict[str, Any], info: dict[str, Any], tasks: list[di
     return ""
 
 
-def _normalize_run(raw: dict[str, Any], source_file: str) -> dict[str, Any]:
+def _normalize_run(raw: dict[str, Any], source_file: str, suite: SuiteSpec) -> dict[str, Any]:
     model_name = raw["model"]
     info = raw.get("model_info", {})
     brand = _resolve_brand(model_name, info.get("architecture", ""))
@@ -97,7 +97,7 @@ def _normalize_run(raw: dict[str, Any], source_file: str) -> dict[str, Any]:
     tasks_by_id = {t["id"]: t for t in tasks_list}
 
     ordered_tasks = []
-    for task_def in TASKS:
+    for task_def in suite.tasks:
         item = tasks_by_id.get(task_def.id)
         if item is not None:
             ordered_tasks.append(item)
@@ -116,6 +116,8 @@ def _normalize_run(raw: dict[str, Any], source_file: str) -> dict[str, Any]:
     mean_tps = round(sum(tps_vals) / len(tps_vals), 1) if tps_vals else 0.0
     total_tokens = sum(int(t.get("eval_count", 0)) for t in ordered_tasks)
     perfect_count = sum(1 for s in scores if s >= 100.0)
+    timed_out_count = sum(1 for t in ordered_tasks if t.get("done_reason") == "timeout")
+    truncated_count = sum(1 for t in ordered_tasks if t.get("done_reason") == "length")
 
     return {
         "entry_id": entry_id,
@@ -128,7 +130,7 @@ def _normalize_run(raw: dict[str, Any], source_file: str) -> dict[str, Any]:
         "brand": brand,
         "source_file": source_file,
         "evaluated_at_utc": raw.get("evaluated_at_utc", ""),
-        "suite_version": raw.get("suite_version", SUITE_VERSION),
+        "suite_version": raw.get("suite_version", suite.version),
         "ollama_version": raw.get("ollama_version", ""),
         "hardware": raw.get("hardware", {}),
         "options": raw.get("options", {}),
@@ -141,24 +143,31 @@ def _normalize_run(raw: dict[str, Any], source_file: str) -> dict[str, Any]:
             "mean_tokens_per_sec": mean_tps,
             "total_eval_tokens": total_tokens,
             "tasks_completed": len(ordered_tasks),
-            "tasks_total": len(TASKS),
+            "tasks_total": len(suite.tasks),
             "tasks_perfect": perfect_count,
+            "tasks_timed_out": timed_out_count,
+            "tasks_truncated": truncated_count,
         },
         "tasks": ordered_tasks,
     }
 
 
-def build(results_dir: Path = RESULTS_DIR, dashboard_dir: Path = DASHBOARD_DIR) -> dict[str, Any]:
-    results_dir.mkdir(parents=True, exist_ok=True)
-    dashboard_dir.mkdir(parents=True, exist_ok=True)
+def _build_suite_payload(suite: SuiteSpec, results_dir_override: Path | None = None) -> dict[str, Any]:
+    rdir = results_dir_override if results_dir_override is not None else suite.results_dir
+    rdir.mkdir(parents=True, exist_ok=True)
 
     models: list[dict[str, Any]] = []
-    for path in sorted(results_dir.glob("*.json")):
+    for path in sorted(rdir.glob("*.json")):
+        if not path.is_file():
+            continue
         with path.open("r", encoding="utf-8") as f:
             raw = json.load(f)
         if not isinstance(raw, dict) or "model" not in raw or "tasks" not in raw:
             continue
-        models.append(_normalize_run(raw, path.name))
+        raw_version = str(raw.get("suite_version") or "2.0.0")
+        if raw_version != suite.version:
+            continue
+        models.append(_normalize_run(raw, path.name, suite))
 
     models.sort(
         key=lambda m: (
@@ -177,14 +186,38 @@ def build(results_dir: Path = RESULTS_DIR, dashboard_dir: Path = DASHBOARD_DIR) 
             "description": t.description,
             "prompt": t.prompt,
         }
-        for t in TASKS
+        for t in suite.tasks
     ]
+
+    return {
+        "suite_version": suite.version,
+        "short_name": suite.short_name,
+        "label": suite.label,
+        "subtitle": suite.subtitle,
+        "default_num_ctx": suite.default_num_ctx,
+        "tasks": task_catalog,
+        "models": models,
+    }
+
+
+def build(results_dir: Path | None = None, dashboard_dir: Path = DASHBOARD_DIR) -> dict[str, Any]:
+    dashboard_dir.mkdir(parents=True, exist_ok=True)
+
+    suites_payload: dict[str, dict[str, Any]] = {}
+    for version, suite in SUITES.items():
+        override = results_dir if (results_dir is not None and version == "2.0.0") else None
+        suites_payload[version] = _build_suite_payload(suite, results_dir_override=override)
+
+    default_suite = "3.0.0" if suites_payload.get("3.0.0", {}).get("models") else "2.0.0"
+    active = suites_payload[default_suite]
 
     payload = {
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "suite_version": SUITE_VERSION,
-        "tasks": task_catalog,
-        "models": models,
+        "default_suite": default_suite,
+        "suite_version": active["suite_version"],
+        "tasks": active["tasks"],
+        "models": active["models"],
+        "suites": suites_payload,
     }
 
     data_json_path = dashboard_dir / "data.json"
@@ -205,4 +238,5 @@ def build(results_dir: Path = RESULTS_DIR, dashboard_dir: Path = DASHBOARD_DIR) 
 
 if __name__ == "__main__":
     result = build()
-    print(f"Built dashboard data with {len(result['models'])} model(s) -> {DASHBOARD_DIR}")
+    summary = ", ".join(f"v{v}: {len(s['models'])} run(s)" for v, s in result["suites"].items())
+    print(f"Built dashboard data ({summary}) -> {DASHBOARD_DIR}")

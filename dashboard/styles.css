@@ -59,6 +59,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   font-family: var(--font-sans);
   color: var(--text-primary);
@@ -235,6 +239,36 @@ th button:focus-visible,
   background: var(--text-primary);
   color: var(--bg-card);
   border-color: var(--text-primary);
+}
+
+.suite-bar {
+  margin-bottom: -4px;
+}
+
+.suite-bar .scope-pill {
+  display: inline-flex;
+  align-items: center;
+}
+
+.suite-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 7px;
+  padding: 0 6px;
+  min-width: 18px;
+  height: 17px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.scope-pill.active .suite-pill-count {
+  background: rgba(255, 255, 255, 0.2);
+  color: inherit;
 }
 
 /* Slide-down Model Filter Panel */
@@ -1131,6 +1165,33 @@ th[aria-sort="descending"] .sort-icon {
   border-color: var(--fail-border);
 }
 
+.score-pill-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.done-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.done-badge.to,
+.done-badge.notools {
+  border-color: var(--fail-border);
+  background: var(--fail-bg);
+  color: var(--fail-fg);
+}
+
 .score-time {
   font-size: 11px;
   color: var(--text-muted);
@@ -1457,6 +1518,57 @@ dialog::backdrop {
   font-weight: 600;
   color: var(--text-secondary);
   padding: 6px 0;
+}
+
+.tool-trace-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.tool-trace-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.tool-trace-item.fail {
+  border-color: var(--fail-border);
+  background: var(--fail-bg);
+}
+
+.tool-trace-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.tool-trace-status {
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.tool-trace-args,
+.tool-trace-res {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow: auto;
 }
 
 .empty-state pre {

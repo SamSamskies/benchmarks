@@ -14,7 +14,7 @@
             <span class="eyebrow">Real-World Engineering Eval</span>
             <h1>Local Model Benchmark</h1>
             <p class="subtitle" id="header-subtitle">
-              Deterministic 6-task suite · Intelligence Index vs. Inference Time per Task
+              Deterministic benchmark suite · Intelligence Index vs. Inference Time per Task
             </p>
           </div>
           <div class="header-controls">
@@ -32,6 +32,11 @@
           </div>
         </div>
 
+        <nav class="scope-bar suite-bar" id="suite-bar" aria-label="Benchmark suite version">
+          <span class="scope-label">Suite</span>
+          <div class="scope-pills" id="suite-pills" role="group" aria-label="Suite selector"></div>
+        </nav>
+
         <nav class="scope-bar" aria-label="Metric scope filter">
           <span class="scope-label">View scope</span>
           <div class="scope-pills" id="scope-pills" role="group" aria-label="Task filter"></div>
@@ -40,9 +45,9 @@
 
       <main class="main-content">
         <section id="empty-state" class="card empty-state" hidden>
-          <h2>No evaluation runs found yet</h2>
-          <p>Run the benchmark suite on installed Ollama models to populate the charts:</p>
-          <pre><code>python3 evals/runner.py inkling-2-mini:26b-a5b-nvfp4 qwen3.8:27b-mlx</code></pre>
+          <h2 id="empty-state-title">No evaluation runs found yet</h2>
+          <p id="empty-state-desc">Run the benchmark suite on installed Ollama models to populate the charts:</p>
+          <pre><code id="empty-state-cmd">python3 evals/runner.py inkling-2-mini:26b-a5b-nvfp4 --think minimal</code></pre>
         </section>
 
         <details id="model-filter-panel" class="card model-filter-card">
@@ -76,7 +81,7 @@
               </p>
               <p class="card-meta">
                 <span class="meta-dot" aria-hidden="true"></span>
-                <span>60 deterministic checks · Local Ollama · model default sampling</span>
+                <span id="intel-meta-text">Deterministic checks · Local Ollama · model default sampling</span>
               </p>
             </div>
             <div class="chart-stage" id="intelligence-chart"></div>
@@ -117,7 +122,7 @@
           <article class="card suite-card">
             <div class="card-head compact">
               <div>
-                <h2 class="section-heading">Suite Tasks (60 Checks)</h2>
+                <h2 class="section-heading" id="suite-tasks-heading">Suite Tasks</h2>
                 <p class="card-subtitle">
                   Each task is scored 0–100 via 10 automated assertions
                 </p>
@@ -210,6 +215,11 @@
             <h3>Model Output</h3>
             <pre class="code-viewer"><code id="modal-output"></code></pre>
           </section>
+
+          <details class="modal-details" id="modal-tools-wrap" hidden>
+            <summary id="modal-tools-summary">Tool Call Trace</summary>
+            <ul class="tool-trace-list" id="modal-tools"></ul>
+          </details>
 
           <details class="modal-details" id="modal-thinking-wrap">
             <summary>Model Thinking Trace</summary>

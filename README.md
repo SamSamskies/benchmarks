@@ -2,14 +2,29 @@
 
 This repository provides two local Ollama evaluation tools:
 
-1. **Real-World Task Benchmark & Dashboard (`evals/runner.py`)** — evaluates installed models across 6 deterministic engineering tasks (**Intelligence Index**) alongside **Time per Task**, visualized on an interactive Artificial Analysis–style dashboard (`dashboard/index.html`).
+1. **Real-World Task Benchmark & Dashboard (`evals/runner.py`)** — evaluates installed models across **Suite v3.0.0 (Daily Driver, 8 tasks / 80 checks)** or **Suite v2.0.0 (Classic, 6 tasks / 60 checks)** (**Intelligence Index**) alongside **Time per Task**, visualized on an interactive Artificial Analysis–style dashboard (`dashboard/index.html`).
 2. **Ollama Speed Benchmark (`benchmark.sh`)** — a lightweight Bash CLI measuring pure decode throughput (tokens/sec).
 
 ---
 
 ## Real-World Task Benchmark & Dashboard
 
-Measures both accuracy and inference latency across **6 realistic tasks** (10 automated checks each, 60 total checks):
+Measures both accuracy and inference latency across deterministic engineering suites (**v3.0.0 Daily Driver** by default, with **v2.0.0 Classic** frozen for historical comparison):
+
+### Suite v3.0.0 (Default — 8 tasks, 80 checks)
+
+| Task ID | Label | Category | What It Tests |
+| --- | --- | --- | --- |
+| `agentic-repo-triage` | Agentic | Agentic Coding | Multi-turn native tool calls (`list_files`, `read_file`, `apply_edit`, `run_tests`) to patch 3 cross-file TS bugs |
+| `frontend-accessible-combobox` | Frontend | Frontend Engineering | WAI-ARIA 1.2 combobox state engine, async race cancellation, XSS-safe `<mark>` highlighting, and CSS |
+| `ts-async-debugging` | TS Debug | JS/TS Debugging | Fixing 6 async/concurrency, UTF-8 byte-limit, retry, `AbortSignal`, timer, and shutdown bugs in `EventBatcher<T>` |
+| `writing-incident-postmortem` | Writing | Technical Writing | Blameless postmortem + leak-free customer status update distilled from Slack/PagerDuty logs under word budgets |
+| `longctx-incident-qa` | Long Ctx | Long-Context Q&A | Reconciling a ~58 KB / 40-doc dossier across superseding ADRs, rollbacks, staging/prod traps, and abstention |
+| `sql-temporal-ledger` | SQL | Relational Analytics | Latest-revision multi-currency SaaS MRR with as-of FX rates, retroactive credits, and cohort NDR% |
+| `diff-patch-refactor` | Patching | Code Patching | Surgical unified diff adding nested rules, semver ops, expiration, SHA-256 rollout, and cycle-safe dependencies |
+| `security-code-review` | Security | Security Review | Detecting 6 vulnerabilities (ignoring 3 safe red herrings) plus Node-verified HMAC & path-traversal fixes |
+
+### Suite v2.0.0 (Classic — `--suite v2`, 6 tasks, 60 checks)
 
 | Task ID | Label | Category | What It Tests |
 | --- | --- | --- | --- |
@@ -22,31 +37,32 @@ Measures both accuracy and inference latency across **6 realistic tasks** (10 au
 
 ### Quick start
 
-Run one or more installed models (`ollama list`):
+Run one or more installed models (`ollama list`) on Suite v3.0.0:
 
 ```bash
-python3 evals/runner.py inkling-2-mini:26b-a5b-nvfp4 qwen3.8:27b-mlx
+python3 evals/runner.py inkling-2-mini:26b-a5b-nvfp4 --think minimal
 ```
 
-Add another model later and automatically update the dashboard:
+Or run the frozen v2.0.0 suite:
 
 ```bash
-python3 evals/runner.py gemma4:26b-mlx
+python3 evals/runner.py inkling-2-mini:26b-a5b-nvfp4 --suite v2 --think minimal
 ```
 
-Results are saved per model and thinking level in `eval_results/<model-slug>__<think-level>.json`, and `dashboard/data.json` + `dashboard/data.js` are rebuilt automatically so multiple thinking levels of the same model appear side-by-side on the charts.
+During execution, `evals/runner.py` displays the active thinking level (`think=...`, including `(default)` when inherited from the model) in the model banner, warmup output, live per-task progress, and summary lines. Results are saved per model and thinking level in `eval_results/v3/<model-slug>__<think-level>.json` (or `eval_results/<model-slug>__<think-level>.json` for `v2`), and `dashboard/data.json` + `dashboard/data.js` are rebuilt automatically so both suites and multiple thinking levels can be compared in the dashboard.
 
 ### Runner options
 
 | Option | Description | Default |
 | --- | --- | --- |
+| `--suite SUITE` | Benchmark suite (`v3` / `3.0.0` or `v2` / `2.0.0`) | `v3` (`3.0.0`) |
 | `--url URL` | Ollama server URL | `$OLLAMA_HOST` or `http://127.0.0.1:11434` |
-| `--timeout SECONDS` | Per-task wall-clock deadline | `480` |
-| `--num-predict TOKENS` | Max output/thinking tokens per task | `16384` |
-| `--num-ctx TOKENS` | Context window size | `24576` |
+| `--timeout SECONDS` | Per-task wall-clock deadline | `600` (`v3`) / `480` (`v2`) |
+| `--num-predict TOKENS` | Max output/thinking tokens per task | `32768` (`v3`) / `16384` (`v2`) |
+| `--num-ctx TOKENS` | Context window size | `40960` (`v3`) / `24576` (`v2`) |
 | `--temperature FLOAT` | Override sampling temperature | model default |
-| `--think LEVEL` | Override Ollama `think` setting (`low`, `medium`, `high`, `true`, `false`) | model default |
-| `--tasks id1,id2` | Re-run a subset of tasks and merge into the model's saved JSON | all 6 tasks |
+| `--think LEVEL` | Override Ollama `think` setting (`minimal`, `low`, `medium`, `high`, `xhigh`, `true`, `false`) | model default |
+| `--tasks id1,id2` | Re-run a subset of tasks and merge into the model's saved JSON | all suite tasks |
 | `--no-rebuild` | Skip regenerating `dashboard/data.{json,js}` | off |
 
 ### Viewing the dashboard
@@ -65,10 +81,10 @@ Then visit `http://127.0.0.1:8765` to inspect:
 ### Agent skill & grader self-test
 
 - A reusable skill lives in [`.agents/skills/local-model-eval`](.agents/skills/local-model-eval/SKILL.md).
-- Verify all 6 graders against their reference solutions before running models:
+- Verify all graders across both suites (`v2.0.0` and `v3.0.0`) against their reference solutions before running models:
 
 ```bash
-python3 -m evals.tasks --self-test
+python3 -m evals.suites --self-test
 ```
 
 ---
