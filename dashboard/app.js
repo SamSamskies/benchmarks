@@ -2,12 +2,16 @@
   "use strict";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
+  const HIDDEN_MODELS_STORAGE_KEY = "local-eval-hidden-models";
+  const THINK_LEVEL_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "thinking"];
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
   const state = {
     data: null,
     scope: "overall", // "overall" or task.id
     highlightedModel: null,
+    hiddenModels: new Set(),
+    tableSyncWithFilter: true,
   };
 
   function el(tag, attrs, text) {
@@ -126,6 +130,70 @@
 
   function entryKey(model) {
     return model.entry_id || model.model;
+  }
+
+  function getAllModels() {
+    return state.data?.models || [];
+  }
+
+  function getVisibleModels() {
+    return getAllModels().filter((m) => !state.hiddenModels.has(entryKey(m)));
+  }
+
+  function loadHiddenModels() {
+    try {
+      const raw = localStorage.getItem(HIDDEN_MODELS_STORAGE_KEY);
+      if (!raw) {
+        state.hiddenModels = new Set();
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        state.hiddenModels = new Set();
+        return;
+      }
+      const validKeys = new Set(getAllModels().map(entryKey));
+      state.hiddenModels = new Set(parsed.filter((k) => typeof k === "string" && validKeys.has(k)));
+    } catch {
+      state.hiddenModels = new Set();
+    }
+  }
+
+  function saveHiddenModels() {
+    try {
+      if (state.hiddenModels.size === 0) {
+        localStorage.removeItem(HIDDEN_MODELS_STORAGE_KEY);
+      } else {
+        localStorage.setItem(HIDDEN_MODELS_STORAGE_KEY, JSON.stringify([...state.hiddenModels]));
+      }
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }
+
+  function setVisibleKeys(visibleSet, announcement) {
+    const allKeys = getAllModels().map(entryKey);
+    state.hiddenModels = new Set(allKeys.filter((k) => !visibleSet.has(k)));
+    saveHiddenModels();
+
+    if (state.highlightedModel && state.hiddenModels.has(state.highlightedModel)) {
+      state.highlightedModel = null;
+    }
+
+    renderModelFilterUI();
+    renderCharts();
+    applyTableFilter();
+    syncRowHighlight();
+
+    const status = document.getElementById("model-filter-status");
+    if (status && announcement) {
+      status.textContent = announcement;
+    }
+  }
+
+  function resetModelFilter() {
+    const allKeys = new Set(getAllModels().map(entryKey));
+    setVisibleKeys(allKeys, `Showing all ${allKeys.size} models`);
   }
 
   function showTooltip(evt, model, metrics) {
@@ -618,9 +686,21 @@
 
   const FULL_ROW_THRESHOLD = 5;
 
+  function renderChartEmptyState(containerId) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = "";
+    const box = el("div", { class: "chart-empty-state" });
+    box.appendChild(el("p", null, "No models selected."));
+    const btn = el("button", { type: "button", class: "scope-pill active" }, "Show all models");
+    btn.addEventListener("click", resetModelFilter);
+    box.appendChild(btn);
+    container.appendChild(box);
+  }
+
   function renderCharts() {
-    const models = state.data?.models || [];
-    if (!models.length) return;
+    const allModels = getAllModels();
+    if (!allModels.length) return;
+    const models = getVisibleModels();
 
     const intelSubtitle = document.getElementById("intel-subtitle");
     const timeSubtitle = document.getElementById("time-subtitle");
@@ -633,8 +713,17 @@
       timeSubtitle.textContent = `Inference time (seconds) for ${task ? task.short_label : state.scope} · Lower is better`;
     }
 
+    const heroGrid = document.getElementById("hero-charts");
+    if (models.length === 0) {
+      heroGrid.classList.remove("is-stacked");
+      renderChartEmptyState("intelligence-chart");
+      renderChartEmptyState("time-chart");
+      renderChartEmptyState("frontier-chart");
+      return;
+    }
+
     // Stack charts full-width once there are enough models that half-width text gets tiny
-    document.getElementById("hero-charts").classList.toggle("is-stacked", models.length > FULL_ROW_THRESHOLD);
+    heroGrid.classList.toggle("is-stacked", models.length > FULL_ROW_THRESHOLD);
 
     renderBarChart({
       containerId: "intelligence-chart",
@@ -655,6 +744,109 @@
     });
 
     renderFrontierChart(models);
+  }
+
+  function sortModelsForChecklist(models) {
+    return [...models].sort((a, b) => {
+      const baseCmp = collator.compare(a.base_name || a.model, b.base_name || b.model);
+      if (baseCmp !== 0) return baseCmp;
+
+      const tagCmp = collator.compare(a.tag_name || "", b.tag_name || "");
+      if (tagCmp !== 0) return tagCmp;
+
+      const la = (a.think_level || "").toLowerCase();
+      const lb = (b.think_level || "").toLowerCase();
+      const ia = THINK_LEVEL_ORDER.indexOf(la);
+      const ib = THINK_LEVEL_ORDER.indexOf(lb);
+      if (ia !== -1 && ib !== -1 && ia !== ib) return ia - ib;
+      if (ia !== -1 && ib === -1) return -1;
+      if (ib !== -1 && ia === -1) return 1;
+      const levelCmp = collator.compare(la, lb);
+      if (levelCmp !== 0) return levelCmp;
+
+      return collator.compare(entryKey(a), entryKey(b));
+    });
+  }
+
+  function renderModelFilterUI() {
+    const all = getAllModels();
+    const totalCount = all.length;
+    const visibleKeys = new Set(getVisibleModels().map(entryKey));
+    const visibleCount = visibleKeys.size;
+    const isFiltered = visibleCount < totalCount;
+
+    const countBadge = document.getElementById("model-filter-count");
+    const selectAllBtn = document.getElementById("model-filter-select-all");
+    const clearAllBtn = document.getElementById("model-filter-clear-all");
+    const grid = document.getElementById("model-filter-grid");
+
+    if (countBadge) {
+      countBadge.textContent = `${visibleCount} of ${totalCount} shown`;
+      countBadge.classList.toggle("is-filtered", isFiltered);
+    }
+    if (selectAllBtn) selectAllBtn.disabled = visibleCount === totalCount;
+    if (clearAllBtn) clearAllBtn.disabled = visibleCount === 0;
+    if (!grid) return;
+
+    grid.innerHTML = "";
+    const sorted = sortModelsForChecklist(all);
+    const labelCounts = new Map();
+    for (const m of sorted) {
+      const baseLabel = m.display_base || m.base_name || m.model;
+      labelCounts.set(baseLabel, (labelCounts.get(baseLabel) || 0) + 1);
+    }
+
+    for (const model of sorted) {
+      const key = entryKey(model);
+      const isChecked = visibleKeys.has(key);
+      const color = model.brand?.color || "#6d4aff";
+      const baseLabel = model.display_base || model.base_name || model.model;
+      const displayLabel = (labelCounts.get(baseLabel) || 0) > 1 ? model.display_name || model.model : baseLabel;
+
+      const label = el("label", {
+        class: "model-check-card",
+        title: model.display_name || model.model,
+      });
+
+      const checkbox = el("input", { type: "checkbox", class: "filter-checkbox" });
+      checkbox.checked = isChecked;
+      checkbox.addEventListener("change", () => {
+        const next = new Set(getVisibleModels().map(entryKey));
+        if (checkbox.checked) next.add(key);
+        else next.delete(key);
+        setVisibleKeys(next);
+      });
+
+      label.appendChild(checkbox);
+      label.appendChild(el("span", { class: "model-check-dot", style: `background:${color}`, "aria-hidden": "true" }));
+      label.appendChild(el("span", { class: "model-check-label" }, displayLabel));
+      grid.appendChild(label);
+    }
+  }
+
+  function setupModelFilter() {
+    const selectAllBtn = document.getElementById("model-filter-select-all");
+    const clearAllBtn = document.getElementById("model-filter-clear-all");
+    const tableToggle = document.getElementById("table-filter-toggle");
+    const tableEmptyBtn = document.querySelector('#table-empty-state [data-action="reset-model-filter"]');
+
+    if (selectAllBtn) {
+      selectAllBtn.addEventListener("click", resetModelFilter);
+    }
+    if (clearAllBtn) {
+      clearAllBtn.addEventListener("click", () => {
+        setVisibleKeys(new Set(), "All models hidden");
+      });
+    }
+    if (tableEmptyBtn) {
+      tableEmptyBtn.addEventListener("click", resetModelFilter);
+    }
+    if (tableToggle) {
+      tableToggle.addEventListener("click", () => {
+        state.tableSyncWithFilter = !state.tableSyncWithFilter;
+        applyTableFilter();
+      });
+    }
   }
 
   function renderScopePills() {
@@ -873,7 +1065,7 @@
         }
       }
 
-      status.textContent = `Sorted by ${button.textContent.trim()}, ${direction}, ${rows.length} rows`;
+      status.textContent = `Sorted by ${button.textContent.trim()}, ${direction}, ${rows.filter((r) => !r.hidden).length} rows`;
     }
 
     if (!table.dataset.sortWired) {
@@ -889,6 +1081,41 @@
           const btn = event.target.closest('thead th button[command="--sort"]');
           if (btn) handleSort(btn);
         });
+      }
+    }
+  }
+
+  function applyTableFilter() {
+    const tbody = document.getElementById("table-body");
+    const wrapper = document.getElementById("table-wrapper");
+    const emptyState = document.getElementById("table-empty-state");
+    const toggle = document.getElementById("table-filter-toggle");
+    if (!tbody) return;
+
+    const totalCount = getAllModels().length;
+    const isFiltered = state.hiddenModels.size > 0;
+    let visibleRows = 0;
+
+    for (const tr of tbody.rows) {
+      const shouldHide = state.tableSyncWithFilter && state.hiddenModels.has(tr.dataset.model);
+      tr.hidden = shouldHide;
+      if (!shouldHide) visibleRows += 1;
+    }
+
+    if (wrapper) wrapper.hidden = visibleRows === 0;
+    if (emptyState) emptyState.hidden = visibleRows > 0;
+
+    if (toggle) {
+      if (!isFiltered) {
+        toggle.hidden = true;
+      } else {
+        toggle.hidden = false;
+        const chartVisibleCount = getVisibleModels().length;
+        toggle.classList.toggle("active", !state.tableSyncWithFilter);
+        toggle.setAttribute("aria-pressed", state.tableSyncWithFilter ? "false" : "true");
+        toggle.textContent = state.tableSyncWithFilter
+          ? `Filtered (${chartVisibleCount}/${totalCount}) · Show all`
+          : `Showing all ${totalCount} · Match charts`;
       }
     }
   }
@@ -1018,6 +1245,7 @@
       state.data = await loadData();
     } catch (err) {
       document.getElementById("empty-state").hidden = false;
+      document.getElementById("model-filter-panel").hidden = true;
       document.getElementById("hero-charts").hidden = true;
       document.getElementById("secondary-grid").hidden = true;
       document.getElementById("matrix-section").hidden = true;
@@ -1026,17 +1254,22 @@
 
     if (!state.data?.models?.length) {
       document.getElementById("empty-state").hidden = false;
+      document.getElementById("model-filter-panel").hidden = true;
       document.getElementById("hero-charts").hidden = true;
       document.getElementById("secondary-grid").hidden = true;
       document.getElementById("matrix-section").hidden = true;
       return;
     }
 
+    loadHiddenModels();
     renderMeta();
     renderScopePills();
+    setupModelFilter();
+    renderModelFilterUI();
     renderCharts();
     renderTaskOverview();
     buildTable();
+    applyTableFilter();
   }
 
   document.addEventListener("DOMContentLoaded", init);

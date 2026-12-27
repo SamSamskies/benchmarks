@@ -45,6 +45,25 @@
           <pre><code>python3 evals/runner.py inkling-2-mini:26b-a5b-nvfp4 qwen3.8:27b-mlx</code></pre>
         </section>
 
+        <details id="model-filter-panel" class="card model-filter-card">
+          <summary class="model-filter-summary">
+            <span class="model-filter-title">Models</span>
+            <span class="model-filter-badge" id="model-filter-count">0 of 0 shown</span>
+            <span class="model-filter-hint">Choose models to display</span>
+          </summary>
+          <div class="model-filter-body">
+            <div class="model-filter-toolbar">
+              <span class="model-filter-note">Preferences save automatically</span>
+              <div class="model-filter-actions">
+                <button type="button" id="model-filter-select-all" class="filter-action-btn">Select all</button>
+                <button type="button" id="model-filter-clear-all" class="filter-action-btn">Clear all</button>
+              </div>
+            </div>
+            <div class="model-filter-grid" id="model-filter-grid" role="group" aria-label="Models to display on charts"></div>
+            <span id="model-filter-status" role="status" class="sr-only"></span>
+          </div>
+        </details>
+
         <section class="hero-charts-grid" id="hero-charts" aria-label="Primary comparison charts">
           <article class="card chart-card">
             <div class="card-head">
@@ -116,6 +135,12 @@
                 Click column headers to sort. Click any task score to inspect assertions, output, and reasoning trace.
               </p>
             </div>
+            <button
+              type="button"
+              id="table-filter-toggle"
+              class="scope-pill table-filter-toggle"
+              hidden
+            ></button>
           </div>
 
           <div id="table-sort-status" role="status" class="sr-only"></div>
@@ -133,6 +158,13 @@
               </thead>
               <tbody id="table-body"></tbody>
             </table>
+          </div>
+
+          <div id="table-empty-state" class="filter-empty" hidden>
+            <p>No models selected.</p>
+            <button type="button" class="scope-pill active" data-action="reset-model-filter">
+              Show all models
+            </button>
           </div>
         </section>
       </main>
