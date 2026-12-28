@@ -31,10 +31,21 @@ _TEST_HARNESS = textwrap.dedent(
 
     const checks = [];
     function record(name, fn) {
-      return Promise.resolve()
-        .then(fn)
-        .then(() => checks.push({ name, passed: true, detail: "ok" }))
-        .catch((err) => checks.push({ name, passed: false, detail: String(err && err.message ? err.message : err) }));
+      let tid = null;
+      return Promise.race([
+        Promise.resolve().then(fn),
+        new Promise((_, reject) => {
+          tid = setTimeout(() => reject(new Error("Test timed out (2.5s)")), 2500);
+        }),
+      ])
+        .then(() => {
+          if (tid !== null) clearTimeout(tid);
+          checks.push({ name, passed: true, detail: "ok" });
+        })
+        .catch((err) => {
+          if (tid !== null) clearTimeout(tid);
+          checks.push({ name, passed: false, detail: String(err && err.message ? err.message : err) });
+        });
     }
 
     function assert(cond, msg) {
@@ -260,6 +271,7 @@ _TEST_HARNESS = textwrap.dedent(
     });
 
     console.log("__EVAL_RESULT__:" + JSON.stringify({ checks }));
+    process.exit(0);
     """
 ).strip() + "\n"
 

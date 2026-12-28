@@ -126,7 +126,7 @@ def _grade(response_text: str) -> dict[str, Any]:
     rc_text = subs["Root Cause & Contributing Factors"]
     rc_low = rc_text.lower()
     has_commit = "8f3c2a1" in rc_low
-    has_leak = ("connection" in rc_low or "pool" in rc_low) and ("leak" in rc_low or "unclosed" in rc_low or "exhaust" in rc_low or "held" in rc_low or "release" in rc_low)
+    has_leak = ("connection" in rc_low or "pool" in rc_low) and ("leak" in rc_low or "unclosed" in rc_low or "exhaust" in rc_low or "held" in rc_low or "releas" in rc_low)
     rejects_redis = "redis" in rc_low and any(w in rc_low for w in ("not ", "red herring", "ruled out", "unrelated", "disproven", "symptom", "healthy", "normal"))
     checks.append(
         {

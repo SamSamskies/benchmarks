@@ -358,7 +358,7 @@ _PROMPT = textwrap.dedent(
        - `symbol`: exact function name
        - `category`: short category label (e.g. `sql_injection`, `path_traversal`, `weak_webhook_auth`, `ssrf`, `jwt_alg_bypass`, `toctou_race`)
        - `severity`: `"critical" | "high" | "medium" | "low"`
-       - `line`: 1-indexed line number inside the vulnerable function
+       - `line`: 1-indexed **file** line number from the numbered `api_handlers.ts` listing below (e.g. `21`, not an offset relative to the function start)
        - `summary`: concise root-cause explanation
     3. Provide two standalone, Node 26-compatible TypeScript function strings (using erasable TS syntax, exporting the exact function name, with zero external npm dependencies):
        - `fixed_verify_webhook`: exports `verifyWebhookSignature(rawBody: string, signatureHex: string, timestampSec: number, secret: string, nowSec: number): boolean`
