@@ -281,6 +281,43 @@
     }
   }
 
+  const LABEL_FONT_PRIMARY = '500 11.5px -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif';
+  const LABEL_FONT_SECONDARY = '400 10.5px "SF Mono", ui-monospace, Menlo, Consolas, monospace';
+  const TILT_ANGLE_DEG = 36;
+  const TILT_ANGLE_RAD = (TILT_ANGLE_DEG * Math.PI) / 180;
+  const UPRIGHT_MAX_BARS = 8;
+  let measureCtx = null;
+
+  function measureLabelWidth(text, font, fallbackCharW) {
+    if (!text) return 0;
+    try {
+      if (!measureCtx) {
+        const canvas = document.createElement("canvas");
+        measureCtx = canvas.getContext("2d");
+      }
+      if (measureCtx) {
+        measureCtx.font = font;
+        return measureCtx.measureText(text).width * 1.06;
+      }
+    } catch {
+      // Fall back to heuristic below
+    }
+    return text.length * fallbackCharW;
+  }
+
+  function getBarLabelLines(model, n) {
+    const primary = model.base_name || model.display_base || model.model || "";
+    let secondary = "";
+    if (model.think_level && n <= 3 && model.tag_name) {
+      secondary = `${model.think_level} · ${model.tag_name}`;
+    } else if (model.think_level) {
+      secondary = model.think_level;
+    } else if (n <= 3 && model.tag_name) {
+      secondary = model.tag_name;
+    }
+    return { primary, secondary };
+  }
+
   function renderBarChart({ containerId, models, metricKey, valueFormatter, sortDesc, fixedMax }) {
     const container = document.getElementById(containerId);
     container.innerHTML = "";
@@ -299,10 +336,63 @@
       : niceMaxAndTicks(rawMax, 4);
 
     const n = items.length;
-    const chartWidth = Math.max(540, n * 96 + 80);
-    const margin = { top: 20, right: 20, bottom: n <= 3 ? 112 : 132, left: 42 };
-    const plotW = chartWidth - margin.left - margin.right;
+    const labels = items.map(({ model }) => {
+      const lines = getBarLabelLines(model, n);
+      return {
+        ...lines,
+        primaryW: measureLabelWidth(lines.primary, LABEL_FONT_PRIMARY, 6.4),
+        secondaryW: measureLabelWidth(lines.secondary, LABEL_FONT_SECONDARY, 6.5),
+      };
+    });
+    const maxLineW = labels.reduce((m, l) => Math.max(m, l.primaryW, l.secondaryW), 0);
+    const hasSecondary = labels.some((l) => Boolean(l.secondary));
+    const useTiltedLabels = n > UPRIGHT_MAX_BARS;
+
     const plotH = 225;
+    const badgeGap = 10;
+    const badgeSize = 24;
+    const labelTopOffset = 15;
+    const secondaryLineGap = 14;
+    const topMargin = 20;
+    const rightMargin = 20;
+
+    let leftMargin = 42;
+    let slotW;
+    let bottomMargin;
+
+    if (!useTiltedLabels) {
+      slotW = Math.max(96, Math.ceil(maxLineW + 18));
+      const minPlotW = 540 - leftMargin - rightMargin;
+      const plotW = Math.max(minPlotW, n * slotW);
+      slotW = plotW / Math.max(1, n);
+      const labelDepth = labelTopOffset + (hasSecondary ? secondaryLineGap : 0) + 14;
+      bottomMargin = badgeGap + badgeSize + labelDepth;
+    } else {
+      slotW = 96;
+      const cos = Math.cos(TILT_ANGLE_RAD);
+      const sin = Math.sin(TILT_ANGLE_RAD);
+      const line2Offset = hasSecondary ? secondaryLineGap : 0;
+
+      let maxDown = 0;
+      labels.forEach((lbl, idx) => {
+        const w1 = lbl.primaryW;
+        const w2 = lbl.secondaryW;
+        // SVG rotate(-θ): (x, y) -> (x cos θ + y sin θ, -x sin θ + y cos θ)
+        const leftReach = Math.max(w1 * cos, w2 * cos - line2Offset * sin);
+        const anchorX = leftMargin + slotW * (idx + 0.5) + 4;
+        const neededLeft = leftReach + 12 - (anchorX - leftMargin);
+        if (neededLeft > leftMargin) leftMargin = Math.ceil(neededLeft);
+
+        const down1 = w1 * sin + 3 * cos;
+        const down2 = lbl.secondary ? w2 * sin + (line2Offset + 3) * cos : 0;
+        maxDown = Math.max(maxDown, down1, down2);
+      });
+      bottomMargin = Math.ceil(badgeGap + badgeSize + labelTopOffset + maxDown + 12);
+    }
+
+    const plotW = Math.max(540 - 42 - rightMargin, n * slotW);
+    const chartWidth = leftMargin + plotW + rightMargin;
+    const margin = { top: topMargin, right: rightMargin, bottom: bottomMargin, left: leftMargin };
     const chartHeight = margin.top + plotH + margin.bottom;
 
     const svg = svgEl("svg", {
@@ -339,7 +429,7 @@
       );
     }
 
-    const slotW = plotW / Math.max(1, n);
+    slotW = plotW / Math.max(1, n);
     const barW = Math.min(62, Math.max(28, slotW * 0.56));
 
     items.forEach(({ model, metrics }, idx) => {
@@ -383,8 +473,7 @@
       );
 
       // Family monogram badge directly under baseline (like Artificial Analysis icons)
-      const badgeSize = 24;
-      const badgeY = margin.top + plotH + 10;
+      const badgeY = margin.top + plotH + badgeGap;
       group.appendChild(
         svgEl("rect", {
           x: cx - badgeSize / 2,
@@ -413,10 +502,10 @@
         )
       );
 
-      // Model label below badge (two-line upright when <= 3, tilted -36deg when >= 4 to prevent collisions)
-      const labelY = badgeY + badgeSize + 15;
-      const labelBase = model.display_base || model.base_name;
-      if (n <= 3) {
+      // Two-line model label below badge (upright when <= 8 bars, tilted -36deg with dynamic margins above that)
+      const labelY = badgeY + badgeSize + labelTopOffset;
+      const { primary, secondary } = labels[idx];
+      if (!useTiltedLabels) {
         group.appendChild(
           svgEl(
             "text",
@@ -426,36 +515,54 @@
               "text-anchor": "middle",
               class: "bar-model-label",
             },
-            labelBase
+            primary
           )
         );
-        if (model.tag_name) {
+        if (secondary) {
           group.appendChild(
             svgEl(
               "text",
               {
                 x: cx,
-                y: labelY + 15,
+                y: labelY + secondaryLineGap,
                 "text-anchor": "middle",
                 class: "bar-model-tag",
               },
-              model.tag_name
+              secondary
             )
           );
         }
       } else {
-        const tilted = svgEl(
-          "text",
-          {
-            x: cx + 4,
-            y: labelY,
-            "text-anchor": "end",
-            transform: `rotate(-36 ${cx + 4} ${labelY})`,
-            class: "bar-model-label",
-          },
-          labelBase
+        const labelGroup = svgEl("g", {
+          transform: `translate(${cx + 4} ${labelY}) rotate(-${TILT_ANGLE_DEG})`,
+        });
+        labelGroup.appendChild(
+          svgEl(
+            "text",
+            {
+              x: 0,
+              y: 0,
+              "text-anchor": "end",
+              class: "bar-model-label",
+            },
+            primary
+          )
         );
-        group.appendChild(tilted);
+        if (secondary) {
+          labelGroup.appendChild(
+            svgEl(
+              "text",
+              {
+                x: 0,
+                y: secondaryLineGap,
+                "text-anchor": "end",
+                class: "bar-model-tag",
+              },
+              secondary
+            )
+          );
+        }
+        group.appendChild(labelGroup);
       }
 
       group.addEventListener("mouseenter", (e) => showTooltip(e, model, metrics));
